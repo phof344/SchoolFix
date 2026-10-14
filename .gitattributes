@@ -1,0 +1,2 @@
+# Keep SQL files with LF line endings on every OS: supabase/checks/verify-sql.mjs requires it.
+supabase/**/*.sql text eol=lf
