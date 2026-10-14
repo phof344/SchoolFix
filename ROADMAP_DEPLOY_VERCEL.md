@@ -199,7 +199,7 @@ session). Vercel only sees what's on GitHub.
 
 - [ ] **1.9 Check it on GitHub.** Refresh your repository page. You should see:
   - your folders (`app`, `components`, `supabase`, …) and files like `package.json`,
-  - your latest commit message at the top, and a commit count of 100+,
+  - your latest commit message at the top,
   - **no** `.env.local` file anywhere in the list.
 
 **Done when:** your own `github.com/YOUR-USERNAME/SchoolFix` shows the project, without `.env.local`.
@@ -459,6 +459,7 @@ point to.
 |---|---|---|
 | **Uploading to GitHub:** `remote: Repository not found` | Typo in the address from 1.7, or you signed in to a different GitHub account | `git remote -v` to check the address. To sign in again on Windows: **Credential Manager → Windows Credentials** → remove the `git:https://github.com` entry → push again |
 | **Uploading to GitHub:** `! [rejected] main -> main (fetch first)` | The new repo isn't empty (it was created with a README/.gitignore/license) | Easiest: delete that GitHub repo (**Settings → Danger Zone → Delete**), create it again **empty** (1.6), push again |
+| **Uploading to GitHub:** `File … exceeds GitHub's file size limit of 100.00 MB` / `GH001: Large files detected` | An old commit contains a huge file (here: runaway copies of `PROGRESS.md`, up to 1.9 GB) | **What we did:** uploaded a fresh single-commit snapshot of the current files (`git checkout --orphan fresh-main`, commit, rename it to `main`, push). Full history is kept locally on branch `old-history`. Alternative: strip the file from history with `git filter-branch`, which rewrites commits |
 | **Uploading to GitHub:** `Permission to opencode001/SchoolFix.git denied` | The project still points at the old repo | Do step 1.7, then push again |
 | **Uploading to GitHub:** `src refspec main does not match any` | Nothing committed yet, or your branch has another name | Do step 1.4. `git branch --show-current` shows the branch name. Use it instead of `main` |
 | Build fails: `Missing environment variable: NEXT_PUBLIC_SUPABASE_URL` | Variable not added, or added only to *Preview* | Settings → Environment Variables → add for **Production** → Redeploy |
