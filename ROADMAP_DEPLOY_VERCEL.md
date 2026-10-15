@@ -313,11 +313,19 @@ comment rules).
 
   | Key | Value | Notes |
   |---|---|---|
-  | `NEXT_PUBLIC_SUPABASE_URL` | your Project URL | no quotes, no trailing `/` |
+  | `NEXT_PUBLIC_SUPABASE_URL` | your Project URL, **exactly** `https://<ref>.supabase.co` | no quotes, **nothing after `.co`**. Not the "REST URL" (`…/rest/v1/`) |
   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | your publishable key | |
   | `SUPABASE_SECRET_KEY` | your secret key | after the first deploy, open it in **Settings → Environment Variables** and mark it **Sensitive** if offered |
 
   - Paste values **exactly**, with no spaces before or after.
+  - **Variable type:** newer Vercel asks whether a variable is **Secret/Sensitive** or **Config**.
+    The two `NEXT_PUBLIC_…` variables are meant to be public, so choose **Config**. If you
+    mark them secret, Vercel shows a red warning (*"Remove the public framework prefix…"*). **Don't**
+    remove the prefix, because the login page needs it. `SUPABASE_SECRET_KEY` is **Secret/Sensitive**.
+  - **You can't change a variable's type or environments after creating it.** To change
+    either, delete the variable and add it again, then redeploy.
+  - **Where they live in newer Vercel:** **Settings → Environments → Production →
+    Environment Variables** (there's no separate "Environment Variables" item in Settings).
   - *Why before?* `next.config.mjs` reads the Supabase URL **while building** to allow photos from
     your storage bucket. If it's missing during the build, photos won't load until you redeploy.
 - [ ] **4.4 Click Deploy.** You'll see the build log scroll by. It takes about 1–3 minutes. When it finishes
@@ -325,7 +333,12 @@ comment rules).
   - **Build failed?** Click into the deployment → **Building** logs. Scroll to the first red
     line. The most common causes and fixes are in Part C.
 - [ ] **4.5 Note your address.** It looks like `https://schoolfix-xxxx.vercel.app`. You can find it
-  under **Domains** on the project page.
+  under **Domains** on the project page. **This permanent address never changes.** Each deploy or
+  redeploy *also* gets a one-off address like `school-1d0feomuk-yourname.vercel.app`. Ignore those
+  and always share and configure the permanent one.
+- [ ] **4.6 Check which Supabase project the site uses (optional).** The Supabase address is
+  public, so it can be found in the site's code. If sign-in fails with *"Invalid path specified in
+  request URL"*, the address has something after `.co` (see Part C).
 
 **Done when:** opening the address shows the SchoolFix landing page.
 
@@ -465,6 +478,10 @@ point to.
 | Build fails: `Missing environment variable: NEXT_PUBLIC_SUPABASE_URL` | Variable not added, or added only to *Preview* | Settings → Environment Variables → add for **Production** → Redeploy |
 | Build fails: `Type error` / `Failed to compile` | Code error that also fails locally | Run `npm run build` locally, fix the error, push again |
 | Site loads but **sign-in fails** ("Invalid API key", "Failed to fetch") | Wrong/old key or URL pasted, extra space, or the URL has a trailing `/` | Re-copy from Supabase API Keys → fix in Vercel → **Redeploy** |
+| Sign-in fails: **"Invalid path specified in request URL"** | `NEXT_PUBLIC_SUPABASE_URL` has a path on the end (e.g. `…supabase.co/rest/v1/`, copied from the REST URL field) | Delete the variable, re-add it as **Config** with only `https://<ref>.supabase.co`, then **Redeploy** |
+| Red warning: "Remove the public framework prefix to keep this value private…" | A `NEXT_PUBLIC_` variable was created as Secret/Sensitive | Keep the name. Delete and re-create it as **Config**. Then redeploy |
+| Can't change a variable's environments or type (greyed out) | Vercel locks these after creation | Delete the variable and add it again with the right settings, then redeploy |
+| **"Invalid login credentials"** for an account made in the dashboard | Wrong password, or the user was created in a different Supabase project | Check the dashboard address contains your production project ref. Reset the password with the SQL in **Forgot password** below |
 | Sign-in works locally but not live, or redirects in a loop | Supabase Site URL still `localhost` | Stage 5.1 |
 | **Photos don't show** on tickets (broken image) | Site was built before `NEXT_PUBLIC_SUPABASE_URL` existed | Redeploy (5.3) |
 | "Could not upload the photo…" | Storage upload rule missing | Stage 3.6 → re-run `parts/05-grants-bucket.sql` |
@@ -479,8 +496,15 @@ point to.
 - *A maintenance worker:* there is no self-service reset yet. In Supabase → Authentication → Users,
   delete the user, then the admin re-creates them with **Add maintenance account**. (Their old tickets stay;
   reassign them from All tickets.) Or ask Claude to build a "Forgot password" page.
-- *You (the admin):* Supabase → Authentication → Users → your user → set a new password if the
-  dashboard offers it, or create a new admin with Stage 3.4.
+- *Anyone, including you (the admin):* set a new password with SQL (Supabase → SQL Editor):
+  ```sql
+  UPDATE auth.users
+  SET encrypted_password = extensions.crypt('NewStrongPassword', extensions.gen_salt('bf')),
+      email_confirmed_at = COALESCE(email_confirmed_at, now())
+  WHERE email = 'person@example.com';
+  ```
+  It should say `1 row affected`. Clear the editor afterwards so the password doesn't stay in the
+  query history, and give the person the new password privately.
 
 ---
 
