@@ -164,7 +164,7 @@ export function TicketForm({ userId }: TicketFormProps) {
 
   return (
     <form key={formKey} onSubmit={handleSubmit} className="space-y-4" noValidate>
-      <Section step={1} title="What's wrong?" hint="Pick the closest match. You can explain more below.">
+      <Section step={1} title="Problem Category" hint="Select the category that best describes the issue. You can add more detail below.">
         <fieldset aria-describedby={errors.category ? "category-error" : undefined}>
           <legend className="sr-only">Category</legend>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -205,7 +205,7 @@ export function TicketForm({ userId }: TicketFormProps) {
         )}
       </Section>
 
-      <Section step={2} title="Where is it?">
+      <Section step={2} title="Location Details">
         <Input
           id="ticket-location"
           label="Location"
@@ -219,7 +219,7 @@ export function TicketForm({ userId }: TicketFormProps) {
         />
       </Section>
 
-      <Section step={3} title="Details" hint="What happened, and since when? A photo helps staff bring the right tools.">
+      <Section step={3} title="Description & Photo" hint="Describe what happened and when it started. A photo helps staff bring the right tools.">
         <div className="space-y-4">
           <div>
             <Textarea
