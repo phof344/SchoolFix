@@ -1,8 +1,11 @@
 ﻿"use client";
 
 import { useEffect, useState, useRef } from "react";
-import { Upload, X, Loader2 } from "lucide-react";
+import { Camera, Upload, X, Loader2 } from "lucide-react";
 import Image from "next/image";
+import { Button } from "@/components/ui/Button";
+import { CameraCaptureModal } from "@/components/forms/CameraCaptureModal";
+import { canUseLiveCamera } from "@/lib/utils/camera";
 import { compressImage, formatBytes } from "@/lib/utils/compressImage";
 
 const ALLOWED_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
@@ -28,9 +31,11 @@ interface PhotoUploadProps {
 export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: PhotoUploadProps) {
   const [preview, setPreview] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [savings, setSavings] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   // Each pick gets an id so a slow earlier compression can't overwrite a newer photo.
   const pickRef = useRef(0);
   const objectUrlRef = useRef<string | null>(null);
@@ -107,6 +112,7 @@ export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: Phot
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (processing) return;
     const file = e.dataTransfer.files[0];
     if (file) {
       handleFileChange(file);
@@ -119,9 +125,39 @@ export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: Phot
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (file) {
       handleFileChange(file);
     }
+  };
+
+  const openCamera = () => {
+    if (processing) return;
+    const mediaDevices = navigator.mediaDevices as MediaDevices | undefined;
+    if (canUseLiveCamera(mediaDevices, window.isSecureContext)) {
+      setCameraOpen(true);
+      return;
+    }
+    cameraInputRef.current?.click();
+  };
+
+  const useDeviceCamera = () => {
+    setCameraOpen(false);
+    cameraInputRef.current?.click();
+  };
+
+  const onCameraCapture = (file: File) => {
+    setCameraOpen(false);
+    void handleFileChange(file);
+  };
+
+  const uploadFromCamera = () => {
+    setCameraOpen(false);
+    fileInputRef.current?.click();
+  };
+
+  const openUpload = () => {
+    if (!processing) fileInputRef.current?.click();
   };
 
   const handleRemove = () => {
@@ -139,6 +175,9 @@ export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: Phot
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    if (cameraInputRef.current) {
+      cameraInputRef.current.value = "";
+    }
     onRemove?.();
   };
 
@@ -153,12 +192,12 @@ export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: Phot
         }`}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={openUpload}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            fileInputRef.current?.click();
+            openUpload();
           }
         }}
       >
@@ -167,6 +206,14 @@ export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: Phot
           ref={fileInputRef}
           className="hidden"
           accept="image/jpeg,image/png,image/webp"
+          onChange={handleInputChange}
+        />
+        <input
+          type="file"
+          ref={cameraInputRef}
+          className="hidden"
+          accept="image/*"
+          capture="environment"
           onChange={handleInputChange}
         />
 
@@ -214,16 +261,41 @@ export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: Phot
               <>
                 <Upload className="h-10 w-10 text-gray-400 dark:text-gray-500" />
                 <p className="mt-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Drag and drop or click to upload
+                  Add a photo of the issue
                 </p>
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  JPG, PNG, or WebP. Large photos are shrunk automatically.
+                  Drag and drop or click to upload. JPG, PNG, or WebP; large photos
+                  are shrunk automatically.
                 </p>
               </>
             )}
           </div>
         )}
       </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant={preview ? "secondary" : "primary"}
+          onClick={openCamera}
+          disabled={processing}
+        >
+          <Camera className="mr-2 h-4 w-4" aria-hidden="true" />
+          {preview ? "Retake photo" : "Take photo"}
+        </Button>
+        <Button type="button" variant="secondary" onClick={openUpload} disabled={processing}>
+          <Upload className="mr-2 h-4 w-4" aria-hidden="true" />
+          {preview ? "Choose another" : "Upload photo"}
+        </Button>
+      </div>
+
+      <CameraCaptureModal
+        isOpen={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={onCameraCapture}
+        onUseDeviceCamera={useDeviceCamera}
+        onUpload={uploadFromCamera}
+      />
 
       {savings && !error && (
         <p className="text-xs text-gray-500 dark:text-gray-400">

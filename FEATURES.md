@@ -21,7 +21,7 @@ SchoolFix is a comprehensive school maintenance request and tracking system buil
 
 ## 2. User Roles & Permissions
 ### Reporter (Student/Staff)
-- Submit maintenance tickets with optional photo
+- Submit maintenance tickets with an optional photo taken with the in-app camera, the device camera, or chosen from the device
 - View personal ticket history with filters/search/sort
 - View ticket details and timeline
 - Cancel tickets while in pending status

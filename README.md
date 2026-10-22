@@ -21,7 +21,7 @@ Live site: https://school-fix-eight.vercel.app
 ## Features
 
 - Role-based access control (Admin, Maintenance, Student/Staff)
-- Ticket submission with photo uploads (photos upload only on submit)
+- Ticket submission with camera capture, device-camera fallback, or photo upload (photos upload only on submit)
 - Ticket lifecycle with progress steps and status history
 - Dashboard, analytics, and per-worker workload
 - Admin tools: edit, assign, hide, bulk actions, CSV export
@@ -50,6 +50,23 @@ Live site: https://school-fix-eight.vercel.app
 
 The `ticket-photos` storage bucket and its policies are created by the SQL. Bucket
 uploads are limited to 5 MB and JPEG, PNG, or WebP files.
+
+The live camera needs HTTPS (or localhost) and camera permission. When it is
+unavailable, the form falls back to the device camera input and normal file upload.
+
+### Camera QA checklist
+
+Run this on a real phone after deploying, once each on Android Chrome and iOS Safari:
+
+- [ ] `Take photo` opens the in-app camera and shows a live preview.
+- [ ] Denying camera permission shows an error with working `Device camera` and `Upload photo` actions.
+- [ ] `Capture`, `Retake`, and `Use photo` all work; the chosen photo appears in the form.
+- [ ] `Device camera` opens the phone's native camera and its photo appears in the form.
+- [ ] Front/back switching works when the device exposes more than one camera.
+- [ ] Rotating the phone keeps the preview usable and the captured photo is not cropped.
+- [ ] Backdrop, Escape, and the close button all stop the camera and close the modal.
+- [ ] Backgrounding the app or losing the camera to another app stops the preview and offers `Try again`.
+- [ ] Uploading a large photo still compresses it, and submitting the ticket succeeds.
 
 ### Signup email domains
 

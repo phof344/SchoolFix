@@ -98,7 +98,7 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
               role="dialog"
               aria-modal="true"
               aria-label={title}
-              className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-light shadow-xl focus:outline-none sm:rounded-xl dark:bg-surface-dark"
+              className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface-light pb-[env(safe-area-inset-bottom)] shadow-xl focus:outline-none sm:rounded-xl dark:bg-surface-dark"
               initial={reduce ? false : { opacity: 0, y: 16, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reduce ? { opacity: 1 } : { opacity: 0, y: 16, scale: 0.98 }}
