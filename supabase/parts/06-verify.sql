@@ -6,13 +6,13 @@
 --
 -- Run in Supabase Dashboard > SQL Editor > New query > Run, in order.
 --
--- Read-only. Expect: tables 3, policies 13, indexes 12, rls_enabled 3.
+-- Read-only. Expect: tables 6, policies 21, indexes 18, rls_enabled 6.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 8. Verification - expect 3 tables, 13 policies, 12 indexes, 3 rls_enabled
---    (this query counts every index: the 8 created above, plus 3 primary keys,
---    plus the unique constraint on profiles.email)
+-- 8. Verification - expect 6 tables, 21 policies, 18 indexes, 6 rls_enabled
+--    (this query counts every index: the 11 created above, the primary keys and
+--    the unique constraint on profiles.email)
 --
 --    This runs inside the single transaction opened at the top of the file, so
 --    these numbers describe exactly what is about to be committed. Make sure

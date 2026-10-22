@@ -6,7 +6,7 @@
 --
 -- Run in Supabase Dashboard > SQL Editor > New query > Run, in order.
 --
--- Expect: 8 functions exist, including public.is_admin(). Needs part 1 to have run.
+-- Expect: 13 functions exist, including public.is_admin(). Needs part 1 to have run.
 -- =============================================================================
 
 BEGIN;
@@ -91,11 +91,20 @@ SET search_path = public
 AS $$
 DECLARE
   requested_role TEXT;
+  email_domain TEXT;
 BEGIN
   requested_role := COALESCE(NEW.raw_user_meta_data ->> 'role', 'student');
 
   IF requested_role NOT IN ('student', 'teacher', 'staff') THEN
     requested_role := 'student';
+  END IF;
+
+  email_domain := lower(split_part(NEW.email, '@', 2));
+
+  IF EXISTS (SELECT 1 FROM public.allowed_email_domains)
+     AND NOT EXISTS (SELECT 1 FROM public.allowed_email_domains WHERE lower(domain) = email_domain) THEN
+    RAISE EXCEPTION 'Registration is limited to school email addresses'
+      USING ERRCODE = '42501';
   END IF;
 
   INSERT INTO public.profiles (id, email, full_name, role)
@@ -278,6 +287,174 @@ BEGIN
 
   INSERT INTO public.ticket_updates (ticket_id, user_id, old_status, new_status, note, step, step_at, created_at)
   VALUES (t.id, auth.uid(), 'in_progress', 'in_progress', v_note, p_step, v_at, clock_timestamp());
+END;
+$$;
+
+-- Whether a ticket may appear on the shared status board. Used by the Me-too
+-- insert policy so a client cannot react to hidden or closed tickets.
+CREATE OR REPLACE FUNCTION public.is_ticket_on_board(p_ticket_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.tickets
+    WHERE id = p_ticket_id
+      AND board_hidden = FALSE
+      AND status IN ('pending', 'assigned', 'in_progress')
+  );
+$$;
+
+-- One row per open, visible ticket. Only category, general area, status, age and
+-- the Me-too count are exposed: never the description, photo, room detail or names.
+CREATE OR REPLACE FUNCTION public.get_public_board()
+RETURNS TABLE (
+  ticket_id UUID,
+  category TEXT,
+  location TEXT,
+  status TEXT,
+  progress_step TEXT,
+  created_at TIMESTAMP WITH TIME ZONE,
+  me_too_count INTEGER,
+  me_too BOOLEAN
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    t.id,
+    t.category,
+    split_part(t.location, ',', 1),
+    t.status,
+    t.progress_step,
+    t.created_at,
+    (SELECT count(*)::INTEGER FROM public.ticket_me_too m WHERE m.ticket_id = t.id),
+    EXISTS (
+      SELECT 1 FROM public.ticket_me_too m
+      WHERE m.ticket_id = t.id AND m.user_id = auth.uid()
+    )
+  FROM public.tickets t
+  WHERE t.board_hidden = FALSE
+    AND t.status IN ('pending', 'assigned', 'in_progress')
+  ORDER BY t.created_at DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_ticket_created()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := auth.uid();
+  admin RECORD;
+BEGIN
+  FOR admin IN
+    SELECT id FROM public.profiles
+    WHERE role = 'admin' AND id IS DISTINCT FROM v_actor
+  LOOP
+    INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+    VALUES (
+      admin.id,
+      NEW.id,
+      'new_ticket',
+      'New ' || NEW.category || ' ticket at ' || NEW.location
+    );
+  END LOOP;
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_ticket_changed()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := auth.uid();
+  v_name TEXT;
+BEGIN
+  IF NEW.assigned_to IS DISTINCT FROM OLD.assigned_to AND NEW.assigned_to IS NOT NULL THEN
+    IF NEW.assigned_to IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (
+        NEW.assigned_to,
+        NEW.id,
+        'assigned',
+        'A ticket was assigned to you: ' || NEW.category || ' at ' || NEW.location
+      );
+    END IF;
+
+    IF NEW.reporter_id IS DISTINCT FROM v_actor THEN
+      SELECT full_name INTO v_name FROM public.profiles WHERE id = NEW.assigned_to;
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (
+        NEW.reporter_id,
+        NEW.id,
+        'assigned',
+        'Your ticket was assigned to ' || COALESCE(v_name, 'a maintenance worker')
+      );
+    END IF;
+  ELSIF NEW.status IS DISTINCT FROM OLD.status AND NEW.reporter_id IS DISTINCT FROM v_actor THEN
+    INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+    VALUES (
+      NEW.reporter_id,
+      NEW.id,
+      'status',
+      'Your ticket status changed to ' || replace(NEW.status, '_', ' ')
+    );
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_ticket_update()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := auth.uid();
+  v_ticket public.tickets%ROWTYPE;
+BEGIN
+  SELECT * INTO v_ticket FROM public.tickets WHERE id = NEW.ticket_id;
+  IF NOT FOUND THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.step IS NOT NULL THEN
+    IF v_ticket.reporter_id IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (
+        v_ticket.reporter_id,
+        v_ticket.id,
+        'step',
+        'New progress update on your ticket: ' || replace(NEW.step, '_', ' ')
+      );
+    END IF;
+  ELSIF NEW.old_status = NEW.new_status
+    AND NEW.note IS NOT NULL
+    AND NEW.note <> 'Ticket details edited' THEN
+    IF v_ticket.reporter_id IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (v_ticket.reporter_id, v_ticket.id, 'comment', 'New comment on your ticket');
+    END IF;
+
+    IF v_ticket.assigned_to IS NOT NULL AND v_ticket.assigned_to IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (v_ticket.assigned_to, v_ticket.id, 'comment', 'New comment on a ticket assigned to you');
+    END IF;
+  END IF;
+
+  RETURN NEW;
 END;
 $$;
 

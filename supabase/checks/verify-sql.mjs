@@ -98,7 +98,7 @@ function checkParts() {
     return
   }
 
-  const expected = ['tables 3', 'policies 13', 'indexes 12', 'rls_enabled 3']
+  const expected = ['tables 6', 'policies 21', 'indexes 18', 'rls_enabled 6']
   const verify = readFileSync(join(partsDir, '06-verify.sql'), 'utf8')
   for (const want of expected) {
     if (!verify.includes(want)) {

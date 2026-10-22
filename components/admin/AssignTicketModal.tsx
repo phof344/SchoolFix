@@ -29,16 +29,21 @@ export function AssignTicketModal({
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
-  const supabase = createClient();
 
   useEffect(() => {
-    if (isOpen) {
-      supabase
-        .from("profiles")
-        .select("id, full_name, email")
-        .eq("role", "maintenance")
-        .then(({ data }) => setMaintenance(data || []));
-    }
+    if (!isOpen) return;
+    const supabase = createClient();
+    let active = true;
+    supabase
+      .from("profiles")
+      .select("id, full_name, email")
+      .eq("role", "maintenance")
+      .then(({ data }) => {
+        if (active) setMaintenance(data || []);
+      });
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
   const handleSubmit = async () => {
@@ -48,11 +53,13 @@ export function AssignTicketModal({
     }
     setLoading(true);
     try {
+      const supabase = createClient();
       const newStatus = currentStatus === "pending" ? "assigned" : currentStatus;
-      await supabase
+      const { error: assignError } = await supabase
         .from("tickets")
         .update({ assigned_to: selected, status: newStatus })
         .eq("id", ticketId);
+      if (assignError) throw assignError;
 
       await supabase.from("ticket_updates").insert({
         ticket_id: ticketId,

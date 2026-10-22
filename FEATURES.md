@@ -11,6 +11,10 @@ SchoolFix is a comprehensive school maintenance request and tracking system buil
 - Protected routes via middleware
 - Automatic role-based redirects after login
 - Session validation on protected pages
+- Forgot / reset password via Supabase recovery email
+- Passwords require at least 8 characters
+- Optional signup restriction to allowed school email domains
+- Admin-created accounts must replace their temporary password on first login
 - Row Level Security (RLS) on all database tables
 - Role verification from profiles table
 - Server-side and client-side auth checks
@@ -21,6 +25,8 @@ SchoolFix is a comprehensive school maintenance request and tracking system buil
 - View personal ticket history with filters/search/sort
 - View ticket details and timeline
 - Cancel tickets while in pending status
+- In-app notifications when a ticket is claimed, progresses, or is completed
+- Signed-in status board with "Me too" counts (no photos, descriptions, or names)
 
 ### Maintenance Personnel
 - View assigned tickets
@@ -36,16 +42,21 @@ SchoolFix is a comprehensive school maintenance request and tracking system buil
 - Update/delete tickets with confirmations
 - User management (view, change roles)
 - Admin dashboard with statistics
-- Analytics with charts and metrics
+- Analytics with charts and metrics, including per-worker workload and time per step
 - CSV export of tickets
-- Access to seed demo data
+- Edit ticket category, location, and description
+- Bulk assign, complete, or delete selected tickets
+- Hide or restore tickets on the status board
 
 ## 3. Ticket Management
 - Ticket submission form with validation
 - Categories: AC, Electrical, Plumbing, Furniture, Lighting, Other
 - Statuses: pending, assigned, in_progress, completed, cancelled
 - Photo upload with drag-drop, validation (type/size), preview, remove
-- Uploads to Supabase Storage (ticket-photos bucket)
+- Photos upload only on submit, and are removed if the ticket insert fails
+- Uploads to Supabase Storage (ticket-photos bucket, 5 MB, JPEG/PNG/WebP)
+- Deleting a ticket also deletes its photo
+- Progress steps (inspected, parts ordered, on hold, scheduled)
 - Automatic timestamps and status tracking
 - Ticket updates create timeline entries
 
@@ -72,7 +83,10 @@ SchoolFix is a comprehensive school maintenance request and tracking system buil
 - User Management: list, search, filter by role, inline role change
 - Analytics: date ranges (7/30/90/all), metrics (avg resolution, completed, top category, busiest location), charts (line/bar)
 - Assign tickets with modal
-- Delete tickets with confirmation
+- Edit tickets in a modal
+- Hide or restore tickets on the status board
+- Bulk actions: assign, mark completed, delete
+- Delete tickets with confirmation (and their photos)
 - Activity feed
 
 ## 8. UI Components & Layout

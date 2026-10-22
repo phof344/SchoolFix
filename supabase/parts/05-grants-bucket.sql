@@ -42,16 +42,24 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.tickets TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.ticket_updates TO authenticated;
+GRANT SELECT ON public.allowed_email_domains TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_maintenance_or_admin() TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.is_ticket_on_board(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_ticket_on_board(UUID) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.get_public_board() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_public_board() TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.post_progress_step(UUID, TEXT, TEXT, TIMESTAMP WITH TIME ZONE) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.post_progress_step(UUID, TEXT, TEXT, TIMESTAMP WITH TIME ZONE) TO authenticated;
 
 -- Supabase's default privileges grant TRUNCATE/REFERENCES/TRIGGER (and MAINTAIN on
 -- PG17+) to anon and authenticated even when row-level access is denied. The app
 -- never needs these, so revoke them explicitly rather than relying on defaults.
-REVOKE ALL ON TABLE public.profiles, public.tickets, public.ticket_updates FROM anon, authenticated;
+REVOKE ALL ON TABLE public.profiles, public.tickets, public.ticket_updates, public.notifications, public.ticket_me_too FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles, public.tickets, public.ticket_updates TO authenticated;
+GRANT INSERT, UPDATE, DELETE ON public.allowed_email_domains TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.notifications TO authenticated;
+GRANT SELECT, INSERT, DELETE ON public.ticket_me_too TO authenticated;
 
 -- -----------------------------------------------------------------------------
 -- -----------------------------------------------------------------------------
@@ -63,12 +71,19 @@ INSERT INTO storage.buckets (id, name, public)
 VALUES ('ticket-photos', 'ticket-photos', true)
 ON CONFLICT (id) DO NOTHING;
 
+-- 5 MB and image types only, matching PhotoUpload's client-side checks.
+UPDATE storage.buckets
+SET file_size_limit = 5242880,
+    allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp']
+WHERE id = 'ticket-photos';
+
 -- A public bucket only makes files readable by URL. Uploads still go through RLS on
 -- storage.objects, so without this every photo upload fails with "new row violates
 -- row-level security policy". Users may only write inside their own {user_id}/ folder,
 -- which is the path PhotoUpload uses.
 DROP POLICY IF EXISTS "Users can upload ticket photos to their folder" ON storage.objects;
 DROP POLICY IF EXISTS "Users can delete their own ticket photos" ON storage.objects;
+DROP POLICY IF EXISTS "Admins can delete ticket photos" ON storage.objects;
 
 CREATE POLICY "Users can upload ticket photos to their folder" ON storage.objects
   FOR INSERT TO authenticated
@@ -77,6 +92,11 @@ CREATE POLICY "Users can upload ticket photos to their folder" ON storage.object
 CREATE POLICY "Users can delete their own ticket photos" ON storage.objects
   FOR DELETE TO authenticated
   USING (bucket_id = 'ticket-photos' AND (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Admins can remove any ticket photo, even one uploaded by a different user.
+CREATE POLICY "Admins can delete ticket photos" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'ticket-photos' AND public.is_admin());
 
 -- -----------------------------------------------------------------------------
 

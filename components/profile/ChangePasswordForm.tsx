@@ -23,6 +23,7 @@ export function ChangePasswordForm({ redirectTo }: ChangePasswordFormProps) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const next: typeof errors = {};
     if (password.length < MIN_LENGTH) next.password = `Use at least ${MIN_LENGTH} characters`;
     if (confirm !== password) next.confirm = "Passwords don't match";
@@ -30,23 +31,28 @@ export function ChangePasswordForm({ redirectTo }: ChangePasswordFormProps) {
     if (Object.keys(next).length > 0) return;
 
     setSaving(true);
-    const { error } = await createClient().auth.updateUser({
-      password,
-      // Clears the first-sign-in flag set when an admin created the account.
-      data: { must_change_password: false },
-    });
-    setSaving(false);
-    if (error) {
-      toast.error(
-        /different from the old/i.test(error.message)
-          ? "Choose a password different from your current one."
-          : "Could not change your password. Please try again."
-      );
-      return;
+    try {
+      const { error } = await createClient().auth.updateUser({
+        password,
+        // Clears the first-sign-in flag set when an admin created the account.
+        data: { must_change_password: false },
+      });
+      if (error) {
+        toast.error(
+          /different from the old/i.test(error.message)
+            ? "Choose a password different from your current one."
+            : "Could not change your password. Please try again."
+        );
+        return;
+      }
+      toast.success("Password updated");
+      router.push(redirectTo);
+      router.refresh();
+    } catch {
+      toast.error("Could not change your password. Please try again.");
+    } finally {
+      setSaving(false);
     }
-    toast.success("Password updated");
-    router.push(redirectTo);
-    router.refresh();
   };
 
   return (

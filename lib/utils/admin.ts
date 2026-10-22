@@ -67,20 +67,6 @@ export async function deleteTicket(ticketId: string) {
   if (error) throw error;
 }
 
-export async function getAdminStats() {
-  const supabase = createServerClient();
-  const { data: tickets } = await supabase.from("tickets").select("*");
-  const { data: users } = await supabase.from("profiles").select("id");
-  const all = tickets || [];
-  return {
-    totalTickets: all.length,
-    pending: all.filter((t: any) => t.status === "pending").length,
-    inProgress: all.filter((t: any) => t.status === "in_progress").length,
-    completed: all.filter((t: any) => t.status === "completed").length,
-    cancelled: all.filter((t: any) => t.status === "cancelled").length,
-    totalUsers: users?.length || 0,
-  };
-}
 
 export async function getAnalyticsData(dateRange: string = "30") {
   const supabase = createServerClient();

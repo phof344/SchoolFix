@@ -44,6 +44,8 @@ export interface Ticket {
   /** Expected parts arrival or scheduled repair time for the current step. */
   progress_step_at: string | null;
   notes: string | null;
+  /** Admins can hide a ticket from the shared status board. */
+  board_hidden: boolean;
 }
 
 export interface AdminTicket extends Ticket {
@@ -66,4 +68,27 @@ export interface TicketUpdate {
 
 export interface TicketUpdateWithUser extends TicketUpdate {
   user?: { full_name?: string | null; email?: string | null } | null;
+}
+
+export type NotificationKind = "new_ticket" | "assigned" | "status" | "step" | "comment";
+
+export interface AppNotification {
+  id: string;
+  user_id: string;
+  ticket_id: string | null;
+  kind: NotificationKind;
+  message: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface BoardTicket {
+  ticket_id: string;
+  category: TicketCategory;
+  location: string;
+  status: TicketStatus;
+  progress_step: ProgressStep | null;
+  created_at: string;
+  me_too_count: number;
+  me_too: boolean;
 }

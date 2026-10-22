@@ -40,8 +40,11 @@ BEGIN;
 -- this can pass locally and fail on a Supabase project. The triggers are
 -- therefore dropped by name in section 5, once the tables are known to exist.
 DROP TABLE IF EXISTS public.ticket_updates CASCADE;
+DROP TABLE IF EXISTS public.ticket_me_too CASCADE;
+DROP TABLE IF EXISTS public.notifications CASCADE;
 DROP TABLE IF EXISTS public.tickets CASCADE;
 DROP TABLE IF EXISTS public.profiles CASCADE;
+DROP TABLE IF EXISTS public.allowed_email_domains CASCADE;
 
 DROP FUNCTION IF EXISTS public.handle_new_user() CASCADE;
 DROP FUNCTION IF EXISTS public.is_admin() CASCADE;
@@ -51,10 +54,21 @@ DROP FUNCTION IF EXISTS public.protect_profile_role() CASCADE;
 DROP FUNCTION IF EXISTS public.protect_ticket_columns() CASCADE;
 DROP FUNCTION IF EXISTS public.clear_progress_step() CASCADE;
 DROP FUNCTION IF EXISTS public.post_progress_step(UUID, TEXT, TEXT, TIMESTAMP WITH TIME ZONE) CASCADE;
+DROP FUNCTION IF EXISTS public.notify_ticket_created() CASCADE;
+DROP FUNCTION IF EXISTS public.notify_ticket_changed() CASCADE;
+DROP FUNCTION IF EXISTS public.notify_ticket_update() CASCADE;
+DROP FUNCTION IF EXISTS public.is_ticket_on_board(UUID) CASCADE;
+DROP FUNCTION IF EXISTS public.get_public_board() CASCADE;
 
 -- -----------------------------------------------------------------------------
 -- 1. Tables
 -- -----------------------------------------------------------------------------
+-- Empty = every email may register. Add rows to limit self-registration.
+CREATE TABLE public.allowed_email_domains (
+  domain TEXT PRIMARY KEY,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
 CREATE TABLE public.profiles (
   id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
@@ -80,7 +94,9 @@ CREATE TABLE public.tickets (
   -- Current progress step while in_progress (cleared by clear_progress_step()).
   -- progress_step_at is the expected parts arrival or the scheduled repair time.
   progress_step TEXT CHECK (progress_step IN ('inspected', 'parts_ordered', 'on_hold', 'scheduled')),
-  progress_step_at TIMESTAMP WITH TIME ZONE
+  progress_step_at TIMESTAMP WITH TIME ZONE,
+  -- Admins can hide a ticket from the shared status board without deleting it.
+  board_hidden BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE public.ticket_updates (
@@ -97,6 +113,23 @@ CREATE TABLE public.ticket_updates (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+CREATE TABLE public.notifications (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE NOT NULL,
+  ticket_id UUID REFERENCES public.tickets(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('new_ticket', 'assigned', 'status', 'step', 'comment')),
+  message TEXT NOT NULL,
+  read_at TIMESTAMP WITH TIME ZONE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE public.ticket_me_too (
+  ticket_id UUID REFERENCES public.tickets(id) ON DELETE CASCADE NOT NULL,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  PRIMARY KEY (ticket_id, user_id)
+);
+
 -- -----------------------------------------------------------------------------
 -- 2. Indexes
 -- -----------------------------------------------------------------------------
@@ -109,6 +142,9 @@ CREATE INDEX idx_tickets_completed_at ON public.tickets(completed_at);
 CREATE INDEX idx_ticket_updates_ticket_id ON public.ticket_updates(ticket_id);
 CREATE INDEX idx_ticket_updates_created_at ON public.ticket_updates(created_at DESC);
 CREATE INDEX idx_profiles_role ON public.profiles(role);
+CREATE INDEX idx_notifications_user_created ON public.notifications(user_id, created_at DESC);
+CREATE INDEX idx_notifications_user_unread ON public.notifications(user_id) WHERE read_at IS NULL;
+CREATE INDEX idx_ticket_me_too_ticket ON public.ticket_me_too(ticket_id);
 
 -- -----------------------------------------------------------------------------
 -- 3. Helper functions
@@ -170,11 +206,20 @@ SET search_path = public
 AS $$
 DECLARE
   requested_role TEXT;
+  email_domain TEXT;
 BEGIN
   requested_role := COALESCE(NEW.raw_user_meta_data ->> 'role', 'student');
 
   IF requested_role NOT IN ('student', 'teacher', 'staff') THEN
     requested_role := 'student';
+  END IF;
+
+  email_domain := lower(split_part(NEW.email, '@', 2));
+
+  IF EXISTS (SELECT 1 FROM public.allowed_email_domains)
+     AND NOT EXISTS (SELECT 1 FROM public.allowed_email_domains WHERE lower(domain) = email_domain) THEN
+    RAISE EXCEPTION 'Registration is limited to school email addresses'
+      USING ERRCODE = '42501';
   END IF;
 
   INSERT INTO public.profiles (id, email, full_name, role)
@@ -360,12 +405,183 @@ BEGIN
 END;
 $$;
 
+-- Whether a ticket may appear on the shared status board. Used by the Me-too
+-- insert policy so a client cannot react to hidden or closed tickets.
+CREATE OR REPLACE FUNCTION public.is_ticket_on_board(p_ticket_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.tickets
+    WHERE id = p_ticket_id
+      AND board_hidden = FALSE
+      AND status IN ('pending', 'assigned', 'in_progress')
+  );
+$$;
+
+-- One row per open, visible ticket. Only category, general area, status, age and
+-- the Me-too count are exposed: never the description, photo, room detail or names.
+CREATE OR REPLACE FUNCTION public.get_public_board()
+RETURNS TABLE (
+  ticket_id UUID,
+  category TEXT,
+  location TEXT,
+  status TEXT,
+  progress_step TEXT,
+  created_at TIMESTAMP WITH TIME ZONE,
+  me_too_count INTEGER,
+  me_too BOOLEAN
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    t.id,
+    t.category,
+    split_part(t.location, ',', 1),
+    t.status,
+    t.progress_step,
+    t.created_at,
+    (SELECT count(*)::INTEGER FROM public.ticket_me_too m WHERE m.ticket_id = t.id),
+    EXISTS (
+      SELECT 1 FROM public.ticket_me_too m
+      WHERE m.ticket_id = t.id AND m.user_id = auth.uid()
+    )
+  FROM public.tickets t
+  WHERE t.board_hidden = FALSE
+    AND t.status IN ('pending', 'assigned', 'in_progress')
+  ORDER BY t.created_at DESC;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_ticket_created()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := auth.uid();
+  admin RECORD;
+BEGIN
+  FOR admin IN
+    SELECT id FROM public.profiles
+    WHERE role = 'admin' AND id IS DISTINCT FROM v_actor
+  LOOP
+    INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+    VALUES (
+      admin.id,
+      NEW.id,
+      'new_ticket',
+      'New ' || NEW.category || ' ticket at ' || NEW.location
+    );
+  END LOOP;
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_ticket_changed()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := auth.uid();
+  v_name TEXT;
+BEGIN
+  IF NEW.assigned_to IS DISTINCT FROM OLD.assigned_to AND NEW.assigned_to IS NOT NULL THEN
+    IF NEW.assigned_to IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (
+        NEW.assigned_to,
+        NEW.id,
+        'assigned',
+        'A ticket was assigned to you: ' || NEW.category || ' at ' || NEW.location
+      );
+    END IF;
+
+    IF NEW.reporter_id IS DISTINCT FROM v_actor THEN
+      SELECT full_name INTO v_name FROM public.profiles WHERE id = NEW.assigned_to;
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (
+        NEW.reporter_id,
+        NEW.id,
+        'assigned',
+        'Your ticket was assigned to ' || COALESCE(v_name, 'a maintenance worker')
+      );
+    END IF;
+  ELSIF NEW.status IS DISTINCT FROM OLD.status AND NEW.reporter_id IS DISTINCT FROM v_actor THEN
+    INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+    VALUES (
+      NEW.reporter_id,
+      NEW.id,
+      'status',
+      'Your ticket status changed to ' || replace(NEW.status, '_', ' ')
+    );
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_ticket_update()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := auth.uid();
+  v_ticket public.tickets%ROWTYPE;
+BEGIN
+  SELECT * INTO v_ticket FROM public.tickets WHERE id = NEW.ticket_id;
+  IF NOT FOUND THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.step IS NOT NULL THEN
+    IF v_ticket.reporter_id IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (
+        v_ticket.reporter_id,
+        v_ticket.id,
+        'step',
+        'New progress update on your ticket: ' || replace(NEW.step, '_', ' ')
+      );
+    END IF;
+  ELSIF NEW.old_status = NEW.new_status
+    AND NEW.note IS NOT NULL
+    AND NEW.note <> 'Ticket details edited' THEN
+    IF v_ticket.reporter_id IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (v_ticket.reporter_id, v_ticket.id, 'comment', 'New comment on your ticket');
+    END IF;
+
+    IF v_ticket.assigned_to IS NOT NULL AND v_ticket.assigned_to IS DISTINCT FROM v_actor THEN
+      INSERT INTO public.notifications (user_id, ticket_id, kind, message)
+      VALUES (v_ticket.assigned_to, v_ticket.id, 'comment', 'New comment on a ticket assigned to you');
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
 -- -----------------------------------------------------------------------------
 -- 4. Row Level Security
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ticket_updates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.allowed_email_domains ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ticket_me_too ENABLE ROW LEVEL SECURITY;
 
 -- profiles ---------------------------------------------------------------------
 DROP POLICY IF EXISTS "Users can view own profile" ON public.profiles;
@@ -471,6 +687,44 @@ CREATE POLICY "Reporters can log their own cancellation" ON public.ticket_update
     )
   );
 
+-- allowed_email_domains --------------------------------------------------------
+DROP POLICY IF EXISTS "Anyone can view allowed email domains" ON public.allowed_email_domains;
+DROP POLICY IF EXISTS "Admins can manage allowed email domains" ON public.allowed_email_domains;
+
+CREATE POLICY "Anyone can view allowed email domains" ON public.allowed_email_domains
+  FOR SELECT USING (TRUE);
+
+CREATE POLICY "Admins can manage allowed email domains" ON public.allowed_email_domains
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- notifications ----------------------------------------------------------------
+DROP POLICY IF EXISTS "Users can view own notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can update own notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can delete own notifications" ON public.notifications;
+
+CREATE POLICY "Users can view own notifications" ON public.notifications
+  FOR SELECT USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can update own notifications" ON public.notifications
+  FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can delete own notifications" ON public.notifications
+  FOR DELETE USING (auth.uid() = user_id);
+
+-- ticket_me_too -----------------------------------------------------------------
+DROP POLICY IF EXISTS "Users can view own board reactions" ON public.ticket_me_too;
+DROP POLICY IF EXISTS "Users can add their own board reaction" ON public.ticket_me_too;
+DROP POLICY IF EXISTS "Users can remove their own board reaction" ON public.ticket_me_too;
+
+CREATE POLICY "Users can view own board reactions" ON public.ticket_me_too
+  FOR SELECT USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can add their own board reaction" ON public.ticket_me_too
+  FOR INSERT WITH CHECK (auth.uid() = user_id AND public.is_ticket_on_board(ticket_id));
+
+CREATE POLICY "Users can remove their own board reaction" ON public.ticket_me_too
+  FOR DELETE USING (auth.uid() = user_id);
+
 -- -----------------------------------------------------------------------------
 -- 5. Triggers
 -- -----------------------------------------------------------------------------
@@ -482,6 +736,9 @@ DROP TRIGGER IF EXISTS on_tickets_updated_at ON public.tickets;
 DROP TRIGGER IF EXISTS on_profiles_role_guard ON public.profiles;
 DROP TRIGGER IF EXISTS on_tickets_column_guard ON public.tickets;
 DROP TRIGGER IF EXISTS on_tickets_step_clear ON public.tickets;
+DROP TRIGGER IF EXISTS on_tickets_notify_created ON public.tickets;
+DROP TRIGGER IF EXISTS on_tickets_notify_changed ON public.tickets;
+DROP TRIGGER IF EXISTS on_ticket_updates_notify ON public.ticket_updates;
 
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
@@ -509,6 +766,18 @@ CREATE TRIGGER on_tickets_step_clear
   BEFORE UPDATE ON public.tickets
   FOR EACH ROW EXECUTE FUNCTION public.clear_progress_step();
 
+CREATE TRIGGER on_tickets_notify_created
+  AFTER INSERT ON public.tickets
+  FOR EACH ROW EXECUTE FUNCTION public.notify_ticket_created();
+
+CREATE TRIGGER on_tickets_notify_changed
+  AFTER UPDATE ON public.tickets
+  FOR EACH ROW EXECUTE FUNCTION public.notify_ticket_changed();
+
+CREATE TRIGGER on_ticket_updates_notify
+  AFTER INSERT ON public.ticket_updates
+  FOR EACH ROW EXECUTE FUNCTION public.notify_ticket_update();
+
 -- -----------------------------------------------------------------------------
 -- 6. Grants
 -- -----------------------------------------------------------------------------
@@ -516,16 +785,24 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.tickets TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.ticket_updates TO authenticated;
+GRANT SELECT ON public.allowed_email_domains TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_maintenance_or_admin() TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.is_ticket_on_board(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_ticket_on_board(UUID) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.get_public_board() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_public_board() TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.post_progress_step(UUID, TEXT, TEXT, TIMESTAMP WITH TIME ZONE) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.post_progress_step(UUID, TEXT, TEXT, TIMESTAMP WITH TIME ZONE) TO authenticated;
 
 -- Supabase's default privileges grant TRUNCATE/REFERENCES/TRIGGER (and MAINTAIN on
 -- PG17+) to anon and authenticated even when row-level access is denied. The app
 -- never needs these, so revoke them explicitly rather than relying on defaults.
-REVOKE ALL ON TABLE public.profiles, public.tickets, public.ticket_updates FROM anon, authenticated;
+REVOKE ALL ON TABLE public.profiles, public.tickets, public.ticket_updates, public.notifications, public.ticket_me_too FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles, public.tickets, public.ticket_updates TO authenticated;
+GRANT INSERT, UPDATE, DELETE ON public.allowed_email_domains TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.notifications TO authenticated;
+GRANT SELECT, INSERT, DELETE ON public.ticket_me_too TO authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 7. Storage bucket
@@ -536,12 +813,19 @@ INSERT INTO storage.buckets (id, name, public)
 VALUES ('ticket-photos', 'ticket-photos', true)
 ON CONFLICT (id) DO NOTHING;
 
+-- 5 MB and image types only, matching PhotoUpload's client-side checks.
+UPDATE storage.buckets
+SET file_size_limit = 5242880,
+    allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp']
+WHERE id = 'ticket-photos';
+
 -- A public bucket only makes files readable by URL. Uploads still go through RLS on
 -- storage.objects, so without this every photo upload fails with "new row violates
 -- row-level security policy". Users may only write inside their own {user_id}/ folder,
 -- which is the path PhotoUpload uses.
 DROP POLICY IF EXISTS "Users can upload ticket photos to their folder" ON storage.objects;
 DROP POLICY IF EXISTS "Users can delete their own ticket photos" ON storage.objects;
+DROP POLICY IF EXISTS "Admins can delete ticket photos" ON storage.objects;
 
 CREATE POLICY "Users can upload ticket photos to their folder" ON storage.objects
   FOR INSERT TO authenticated
@@ -551,10 +835,15 @@ CREATE POLICY "Users can delete their own ticket photos" ON storage.objects
   FOR DELETE TO authenticated
   USING (bucket_id = 'ticket-photos' AND (storage.foldername(name))[1] = auth.uid()::text);
 
+-- Admins can remove any ticket photo, even one uploaded by a different user.
+CREATE POLICY "Admins can delete ticket photos" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'ticket-photos' AND public.is_admin());
+
 -- -----------------------------------------------------------------------------
--- 8. Verification - expect 3 tables, 13 policies, 12 indexes, 3 rls_enabled
---    (this query counts every index: the 8 created above, plus 3 primary keys,
---    plus the unique constraint on profiles.email)
+-- 8. Verification - expect 6 tables, 21 policies, 18 indexes, 6 rls_enabled
+--    (this query counts every index: the 11 created above, the primary keys and
+--    the unique constraint on profiles.email)
 --
 --    This runs inside the single transaction opened at the top of the file, so
 --    these numbers describe exactly what is about to be committed. Make sure

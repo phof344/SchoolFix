@@ -18,7 +18,11 @@ import {
 import { StaggerList, StaggerItem } from "@/components/motion/Stagger";
 import { Download, FileText, SearchX } from "lucide-react";
 import { convertTicketsToCSV, downloadCSV } from "@/lib/utils/csv";
-import type { AdminTicket } from "@/lib/types/database";
+import type { AdminTicket, TicketStatus as TicketStatusValue } from "@/lib/types/database";
+import { createClient } from "@/lib/supabase/client";
+import { toast } from "react-hot-toast";
+import { deleteTicketWithPhoto } from "@/app/admin/tickets/actions";
+import { ConfirmDeleteModal } from "@/components/admin/ConfirmDeleteModal";
 import { TicketDrawer } from "@/components/admin/TicketDrawer";
 import { TicketThumbnail } from "@/components/tickets/TicketThumbnail";
 import { RelativeTime } from "@/components/tickets/detail/RelativeTime";
@@ -31,6 +35,7 @@ interface AdminTicketsListProps {
 }
 
 const STATUSES = ["pending", "assigned", "in_progress", "completed", "cancelled"];
+const OPEN_STATUSES = new Set<TicketStatusValue>(["pending", "assigned", "in_progress"]);
 
 function personName(p: AdminTicket["reporter"]): string | null {
   return p?.full_name?.trim() || p?.email || null;
@@ -62,6 +67,10 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
     () => tickets.find((t) => t.id === selectedId) ?? null,
     [tickets, selectedId]
   );
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [workers, setWorkers] = useState<Array<{ id: string; full_name?: string | null; email?: string | null }>>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [showBulkDelete, setShowBulkDelete] = useState(false);
   const returnFocusIdRef = useRef<string | null>(null);
   const openTicket = (id: string, triggerId: string) => {
     returnFocusIdRef.current = triggerId;
@@ -89,7 +98,17 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
 
   useEffect(() => {
     setPage(1);
+    setSelectedIds(new Set());
   }, [statusFilter, categoryFilter, stepFilter, search, sort]);
+
+  useEffect(() => {
+    if (selectedIds.size === 0 || workers.length > 0) return;
+    createClient()
+      .from("profiles")
+      .select("id, full_name, email")
+      .eq("role", "maintenance")
+      .then(({ data }) => setWorkers(data || []));
+  }, [selectedIds.size, workers.length]);
 
   const filtered = useMemo(() => {
     let result = [...tickets];
@@ -140,6 +159,143 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
   const exportCSV = () => {
     const csv = convertTicketsToCSV(filtered);
     downloadCSV(csv, `tickets_${new Date().toISOString().slice(0, 10)}.csv`);
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allPagedSelected = paged.length > 0 && paged.every((t) => selectedIds.has(t.id));
+
+  const toggleAllPaged = () => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (paged.every((t) => next.has(t.id))) paged.forEach((t) => next.delete(t.id));
+      else paged.forEach((t) => next.add(t.id));
+      return next;
+    });
+  };
+
+  const bulkSetStatus = async (status: TicketStatusValue) => {
+    const targets = tickets.filter(
+      (t) => selectedIds.has(t.id) && t.status !== status && OPEN_STATUSES.has(t.status)
+    );
+    if (targets.length === 0) {
+      setSelectedIds(new Set());
+      toast.error("No open tickets selected.");
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        toast.error("You are not signed in.");
+        return;
+      }
+      let failed = 0;
+      for (const ticket of targets) {
+        const { error } = await supabase.from("tickets").update({ status }).eq("id", ticket.id);
+        if (error) {
+          failed++;
+          continue;
+        }
+        await supabase.from("ticket_updates").insert({
+          ticket_id: ticket.id,
+          user_id: user.id,
+          old_status: ticket.status,
+          new_status: status,
+          note: "Bulk action",
+        });
+      }
+      if (failed > 0) toast.error(`${failed} ticket(s) could not be updated.`);
+      else toast.success(`${targets.length} ticket(s) updated.`);
+      setSelectedIds(new Set());
+      router.refresh();
+    } catch {
+      toast.error("Could not update the selected tickets. Please try again.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const bulkAssign = async (workerId: string) => {
+    if (!workerId) return;
+    const worker = workers.find((w) => w.id === workerId);
+    const targets = tickets.filter(
+      (t) => selectedIds.has(t.id) && OPEN_STATUSES.has(t.status) && t.assigned_to !== workerId
+    );
+    if (targets.length === 0) {
+      setSelectedIds(new Set());
+      toast.error("No selected open tickets need this assignment.");
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        toast.error("You are not signed in.");
+        return;
+      }
+      let failed = 0;
+      for (const ticket of targets) {
+        const nextStatus = ticket.status === "pending" ? "assigned" : ticket.status;
+        const { error } = await supabase
+          .from("tickets")
+          .update({ assigned_to: workerId, status: nextStatus })
+          .eq("id", ticket.id);
+        if (error) {
+          failed++;
+          continue;
+        }
+        await supabase.from("ticket_updates").insert({
+          ticket_id: ticket.id,
+          user_id: user.id,
+          old_status: ticket.status,
+          new_status: nextStatus,
+          note: `Assigned to ${worker?.full_name || worker?.email || "a worker"} (bulk)`,
+        });
+      }
+      if (failed > 0) toast.error(`${failed} ticket(s) could not be assigned.`);
+      else toast.success(`${targets.length} ticket(s) assigned.`);
+      setSelectedIds(new Set());
+      router.refresh();
+    } catch {
+      toast.error("Could not assign the selected tickets. Please try again.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const bulkDelete = async () => {
+    const ids = Array.from(selectedIds);
+    setBulkBusy(true);
+    try {
+      let failed = 0;
+      for (const id of ids) {
+        const result = await deleteTicketWithPhoto(id);
+        if (!result.ok) failed++;
+      }
+      if (failed > 0) toast.error(`${failed} ticket(s) could not be deleted.`);
+      else toast.success(`${ids.length} ticket(s) deleted.`);
+      router.refresh();
+    } catch {
+      toast.error("Could not delete the selected tickets. Please try again.");
+    } finally {
+      setBulkBusy(false);
+      setShowBulkDelete(false);
+      setSelectedIds(new Set());
+    }
   };
 
   return (
@@ -199,6 +355,55 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
         </Button>
       </div>
 
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary-200 bg-primary-50/60 p-3 dark:border-primary-500/30 dark:bg-primary-500/10">
+          <span className="text-sm font-medium text-primary-800 dark:text-primary-200">
+            {selectedIds.size} selected
+          </span>
+          <Select
+            aria-label="Assign selected tickets"
+            options={[
+              { value: "", label: bulkBusy ? "Working..." : "Assign to..." },
+              ...workers.map((worker) => ({
+                value: worker.id,
+                label: worker.full_name || worker.email || "Worker",
+              })),
+            ]}
+            value=""
+            onChange={(event) => bulkAssign(event.target.value)}
+            disabled={bulkBusy}
+            className="w-48"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => bulkSetStatus("completed")}
+            loading={bulkBusy}
+            className="min-h-[44px]"
+          >
+            Mark completed
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => setShowBulkDelete(true)}
+            disabled={bulkBusy}
+            className="min-h-[44px]"
+          >
+            Delete
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setSelectedIds(new Set())}
+            disabled={bulkBusy}
+            className="ml-auto min-h-[44px]"
+          >
+            Clear
+          </Button>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
           {tickets.length === 0 ? (
@@ -217,13 +422,25 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
           <table className="hidden w-full text-sm md:table">
             <thead>
               <tr>
+                <th
+                  scope="col"
+                  className="sticky top-0 z-10 w-10 rounded-tl-lg border-b border-gray-200 bg-gray-50/95 p-3 backdrop-blur dark:border-gray-700 dark:bg-gray-800/95"
+                >
+                  <input
+                    type="checkbox"
+                    aria-label="Select all tickets on this page"
+                    checked={allPagedSelected}
+                    onChange={toggleAllPaged}
+                    className="h-4 w-4 rounded border-gray-300 text-primary-600 focus-ring dark:border-gray-600"
+                  />
+                </th>
                 {["Photo", "Ticket", "Reporter", "Assigned", "Status", "Age"].map((h, i) => (
                   <th
                     key={h}
                     scope="col"
                     className={`sticky top-0 z-10 border-b border-gray-200 bg-gray-50/95 p-3 text-left font-medium text-gray-700 backdrop-blur dark:border-gray-700 dark:bg-gray-800/95 dark:text-gray-300 ${
-                      i === 0 ? "rounded-tl-lg" : ""
-                    } ${i === 5 ? "rounded-tr-lg" : ""}`}
+                      i === 5 ? "rounded-tr-lg" : ""
+                    }`}
                   >
                     {i === 0 ? <span className="sr-only">{h}</span> : h}
                   </th>
@@ -249,6 +466,19 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
                     onKeyDown={(e) => onRowKeyDown(e, t.id, triggerId)}
                     className="cursor-pointer border-t border-gray-200 transition first:border-t-0 hover:bg-primary-50/60 focus-visible:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 dark:border-gray-700 dark:hover:bg-gray-800/60 dark:focus-visible:bg-gray-800"
                   >
+                    <td
+                      className="w-10 p-3"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${label} ticket at ${t.location}`}
+                        checked={selectedIds.has(t.id)}
+                        onChange={() => toggleSelected(t.id)}
+                        className="h-4 w-4 rounded border-gray-300 text-primary-600 focus-ring dark:border-gray-600"
+                      />
+                    </td>
                     <td className="w-16 p-3">
                       <TicketThumbnail photoUrl={t.photo_url} size="sm" />
                     </td>
@@ -277,11 +507,19 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
               const triggerId = `admin-ticket-card-${t.id}`;
               return (
                 <StaggerItem key={t.id}>
+                  <div className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${getCategoryLabel(t.category)} ticket at ${t.location}`}
+                    checked={selectedIds.has(t.id)}
+                    onChange={() => toggleSelected(t.id)}
+                    className="mt-3 h-4 w-4 shrink-0 rounded border-gray-300 text-primary-600 focus-ring dark:border-gray-600"
+                  />
                   <button
                     type="button"
                     id={triggerId}
                     onClick={() => openTicket(t.id, triggerId)}
-                    className="block w-full rounded-lg border border-gray-200 p-3 text-left transition hover:border-primary-500 hover:bg-primary-50 focus-ring dark:border-gray-700 dark:hover:bg-gray-800/60"
+                    className="block w-full flex-1 rounded-lg border border-gray-200 p-3 text-left transition hover:border-primary-500 hover:bg-primary-50 focus-ring dark:border-gray-700 dark:hover:bg-gray-800/60"
                   >
                     <div className="flex gap-3">
                       <TicketThumbnail photoUrl={t.photo_url} size="md" />
@@ -302,6 +540,7 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
                       </div>
                     </div>
                   </button>
+                  </div>
                 </StaggerItem>
               );
             })}
@@ -330,6 +569,15 @@ export function AdminTicketsList({ tickets }: AdminTicketsListProps) {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        isOpen={showBulkDelete}
+        onClose={() => setShowBulkDelete(false)}
+        onConfirm={bulkDelete}
+        title="Delete selected tickets"
+        message={`Delete ${selectedIds.size} ticket(s) and their photos? This action cannot be undone.`}
+        loading={bulkBusy}
+      />
 
       <TicketDrawer
         ticket={selected}

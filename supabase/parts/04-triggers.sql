@@ -6,7 +6,7 @@
 --
 -- Run in Supabase Dashboard > SQL Editor > New query > Run, in order.
 --
--- Expect: 6 triggers created, including on_auth_user_created on auth.users. Needs part 3.
+-- Expect: 9 triggers created, including on_auth_user_created on auth.users. Needs part 3.
 -- =============================================================================
 
 BEGIN;
@@ -50,6 +50,9 @@ DROP TRIGGER IF EXISTS on_tickets_updated_at ON public.tickets;
 DROP TRIGGER IF EXISTS on_profiles_role_guard ON public.profiles;
 DROP TRIGGER IF EXISTS on_tickets_column_guard ON public.tickets;
 DROP TRIGGER IF EXISTS on_tickets_step_clear ON public.tickets;
+DROP TRIGGER IF EXISTS on_tickets_notify_created ON public.tickets;
+DROP TRIGGER IF EXISTS on_tickets_notify_changed ON public.tickets;
+DROP TRIGGER IF EXISTS on_ticket_updates_notify ON public.ticket_updates;
 
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
@@ -76,6 +79,18 @@ CREATE TRIGGER on_tickets_column_guard
 CREATE TRIGGER on_tickets_step_clear
   BEFORE UPDATE ON public.tickets
   FOR EACH ROW EXECUTE FUNCTION public.clear_progress_step();
+
+CREATE TRIGGER on_tickets_notify_created
+  AFTER INSERT ON public.tickets
+  FOR EACH ROW EXECUTE FUNCTION public.notify_ticket_created();
+
+CREATE TRIGGER on_tickets_notify_changed
+  AFTER UPDATE ON public.tickets
+  FOR EACH ROW EXECUTE FUNCTION public.notify_ticket_changed();
+
+CREATE TRIGGER on_ticket_updates_notify
+  AFTER INSERT ON public.ticket_updates
+  FOR EACH ROW EXECUTE FUNCTION public.notify_ticket_update();
 
 -- -----------------------------------------------------------------------------
 

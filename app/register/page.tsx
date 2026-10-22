@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
@@ -29,7 +29,7 @@ function isSelfServiceRole(
 const ROLE_OPTIONS = USER_ROLES.filter(isSelfServiceRole);
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MIN_PASSWORD_LENGTH = 6;
+const MIN_PASSWORD_LENGTH = 8;
 
 interface FormState {
   fullName: string;
@@ -49,12 +49,24 @@ const INITIAL_FORM: FormState = {
   role: "student",
 };
 
-function validateField(field: keyof FormState, value: string): string | undefined {
+function domainError(email: string, allowedDomains: string[]): string | undefined {
+  if (allowedDomains.length === 0) return undefined;
+  const domain = email.trim().toLowerCase().split("@")[1] ?? "";
+  if (allowedDomains.includes(domain)) return undefined;
+  return `Use your school email (${allowedDomains.map((d) => `@${d}`).join(", ")})`;
+}
+
+function validateField(
+  field: keyof FormState,
+  value: string,
+  allowedDomains: string[]
+): string | undefined {
   if (field === "fullName" && value.trim() === "") {
     return "Enter your full name";
   }
-  if (field === "email" && !EMAIL_PATTERN.test(value.trim())) {
-    return "Enter a valid email address";
+  if (field === "email") {
+    if (!EMAIL_PATTERN.test(value.trim())) return "Enter a valid email address";
+    return domainError(value, allowedDomains);
   }
   if (field === "password" && value.length < MIN_PASSWORD_LENGTH) {
     return `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
@@ -66,7 +78,7 @@ function validateField(field: keyof FormState, value: string): string | undefine
   return undefined;
 }
 
-function validate(form: FormState): FieldErrors {
+function validate(form: FormState, allowedDomains: string[]): FieldErrors {
   const errors: FieldErrors = {};
 
   if (form.fullName.trim() === "") {
@@ -75,6 +87,9 @@ function validate(form: FormState): FieldErrors {
 
   if (!EMAIL_PATTERN.test(form.email.trim())) {
     errors.email = "Enter a valid email address";
+  } else {
+    const emailError = domainError(form.email, allowedDomains);
+    if (emailError) errors.email = emailError;
   }
 
   if (form.password.length < MIN_PASSWORD_LENGTH) {
@@ -93,13 +108,38 @@ export default function RegisterPage() {
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const [allowedDomains, setAllowedDomains] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    import("@/lib/supabase/client")
+      .then(({ createClient }) =>
+        createClient()
+          .from("allowed_email_domains")
+          .select("domain")
+          .then(({ data }) => {
+            if (!active || !data) return;
+            setAllowedDomains(
+              data
+                .map((row) => String(row.domain).trim().toLowerCase())
+                .filter(Boolean)
+            );
+          })
+      )
+      .catch(() => {
+        // Missing table/migration: the database trigger still enforces the list.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function update<K extends keyof FormState>(field: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
   function handleBlur(field: keyof FormState) {
-    const error = validateField(field, form[field]);
+    const error = validateField(field, form[field], allowedDomains);
     setErrors((current) => {
       const next = { ...current };
       if (error) {
@@ -118,7 +158,7 @@ export default function RegisterPage() {
       return;
     }
 
-    const nextErrors = validate(form);
+    const nextErrors = validate(form, allowedDomains);
     setErrors(nextErrors);
 
     if (Object.keys(nextErrors).length > 0) {
@@ -145,7 +185,11 @@ export default function RegisterPage() {
       });
 
       if (error) {
-        toast.error(error.message);
+        toast.error(
+          /database error/i.test(error.message) && allowedDomains.length > 0
+            ? `Use your school email (${allowedDomains.map((d) => `@${d}`).join(", ")}).`
+            : error.message
+        );
         return;
       }
 
@@ -201,6 +245,11 @@ export default function RegisterPage() {
           value={form.email}
           onChange={(event) => update("email", event.target.value)}
           onBlur={() => handleBlur("email")}
+          hint={
+            allowedDomains.length > 0
+              ? `Use your school email (${allowedDomains.map((d) => `@${d}`).join(", ")}).`
+              : undefined
+          }
           error={errors.email}
         />
 

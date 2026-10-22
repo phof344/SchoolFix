@@ -194,6 +194,15 @@ export default function LoginPage() {
           error={errors.password}
         />
 
+        <div className="flex justify-end">
+          <Link
+            href="/forgot-password"
+            className="text-sm font-medium text-primary-600 hover:text-primary-700 focus-ring dark:text-primary-400 dark:hover:text-primary-300"
+          >
+            Forgot password?
+          </Link>
+        </div>
+
         <Button type="submit" size="lg" loading={submitting} className="w-full">
           Sign in
         </Button>

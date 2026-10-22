@@ -6,7 +6,7 @@
 --
 -- Run in Supabase Dashboard > SQL Editor > New query > Run, in order.
 --
--- Expect: RLS enabled on 3 tables and 13 policies created. Needs parts 1 and 2.
+-- Expect: RLS enabled on 6 tables and 21 policies created. Needs parts 1 and 2.
 -- =============================================================================
 
 BEGIN;
@@ -49,6 +49,9 @@ $guard$;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ticket_updates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.allowed_email_domains ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ticket_me_too ENABLE ROW LEVEL SECURITY;
 
 -- profiles ---------------------------------------------------------------------
 DROP POLICY IF EXISTS "Users can view own profile" ON public.profiles;
@@ -153,6 +156,44 @@ CREATE POLICY "Reporters can log their own cancellation" ON public.ticket_update
         AND tickets.status = 'cancelled'
     )
   );
+
+-- allowed_email_domains --------------------------------------------------------
+DROP POLICY IF EXISTS "Anyone can view allowed email domains" ON public.allowed_email_domains;
+DROP POLICY IF EXISTS "Admins can manage allowed email domains" ON public.allowed_email_domains;
+
+CREATE POLICY "Anyone can view allowed email domains" ON public.allowed_email_domains
+  FOR SELECT USING (TRUE);
+
+CREATE POLICY "Admins can manage allowed email domains" ON public.allowed_email_domains
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+
+-- notifications ----------------------------------------------------------------
+DROP POLICY IF EXISTS "Users can view own notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can update own notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can delete own notifications" ON public.notifications;
+
+CREATE POLICY "Users can view own notifications" ON public.notifications
+  FOR SELECT USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can update own notifications" ON public.notifications
+  FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can delete own notifications" ON public.notifications
+  FOR DELETE USING (auth.uid() = user_id);
+
+-- ticket_me_too -----------------------------------------------------------------
+DROP POLICY IF EXISTS "Users can view own board reactions" ON public.ticket_me_too;
+DROP POLICY IF EXISTS "Users can add their own board reaction" ON public.ticket_me_too;
+DROP POLICY IF EXISTS "Users can remove their own board reaction" ON public.ticket_me_too;
+
+CREATE POLICY "Users can view own board reactions" ON public.ticket_me_too
+  FOR SELECT USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can add their own board reaction" ON public.ticket_me_too
+  FOR INSERT WITH CHECK (auth.uid() = user_id AND public.is_ticket_on_board(ticket_id));
+
+CREATE POLICY "Users can remove their own board reaction" ON public.ticket_me_too
+  FOR DELETE USING (auth.uid() = user_id);
 
 -- -----------------------------------------------------------------------------
 

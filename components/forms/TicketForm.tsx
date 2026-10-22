@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { ButtonLink } from "@/components/ui/ButtonLink";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
-import { PhotoUpload } from "@/components/forms/PhotoUpload";
+import { PhotoUpload, type SelectedPhoto } from "@/components/forms/PhotoUpload";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "react-hot-toast";
 import { CATEGORY_OPTIONS, getCategoryMeta } from "@/lib/utils/category";
@@ -75,8 +75,8 @@ function SubmittedState({ ticketId, onReset }: { ticketId: string; onReset: () =
 
 export function TicketForm({ userId }: TicketFormProps) {
   const [formData, setFormData] = useState(EMPTY_FORM);
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photo, setPhoto] = useState<SelectedPhoto | null>(null);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
@@ -115,12 +115,34 @@ export function TicketForm({ userId }: TicketFormProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (photoUploading) return;
+    if (photoProcessing) return;
     if (!validate()) return;
 
     setLoading(true);
+    let uploadedPath: string | null = null;
     try {
       const supabase = createClient();
+      let photoUrl: string | null = null;
+
+      // Upload only now, so an abandoned form never leaves an orphaned file.
+      if (photo) {
+        uploadedPath = `${userId}/${Date.now()}.${photo.extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from("ticket-photos")
+          .upload(uploadedPath, photo.blob, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: photo.blob.type || undefined,
+          });
+        if (uploadError) {
+          throw new Error(
+            "Could not upload the photo. Please try again, or remove it and submit without one."
+          );
+        }
+        const { data } = supabase.storage.from("ticket-photos").getPublicUrl(uploadedPath);
+        photoUrl = data.publicUrl;
+      }
+
       const { data: ticket, error } = await supabase
         .from("tickets")
         .insert({
@@ -135,12 +157,20 @@ export function TicketForm({ userId }: TicketFormProps) {
         .single();
 
       if (error || !ticket) {
-        throw error || new Error("Failed to create ticket");
+        throw new Error(error?.message || "Failed to create ticket");
       }
 
       setSubmittedId(ticket.id);
       router.refresh();
     } catch (error) {
+      // Do not leave a photo behind if the ticket itself was rejected.
+      if (uploadedPath) {
+        try {
+          await createClient().storage.from("ticket-photos").remove([uploadedPath]);
+        } catch {
+          // Best effort; the ticket was not created either way.
+        }
+      }
       const message = error instanceof Error ? error.message : "Failed to submit ticket";
       toast.error(message);
     } finally {
@@ -150,7 +180,8 @@ export function TicketForm({ userId }: TicketFormProps) {
 
   const reset = () => {
     setFormData(EMPTY_FORM);
-    setPhotoUrl(null);
+    setPhoto(null);
+    setPhotoProcessing(false);
     setErrors({});
     setSubmittedId(null);
     setFormKey((k) => k + 1);
@@ -244,20 +275,16 @@ export function TicketForm({ userId }: TicketFormProps) {
             <p className="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">Photo (optional)</p>
             <PhotoUpload
               key={formKey}
-              userId={userId}
-              onUploadComplete={(url) => setPhotoUrl(url)}
-              onUploadingChange={(uploading) => {
-                setPhotoUploading(uploading);
-                if (uploading) setPhotoUrl(null);
-              }}
-              onRemove={() => setPhotoUrl(null)}
+              onPhotoReady={setPhoto}
+              onProcessingChange={setPhotoProcessing}
+              onRemove={() => setPhoto(null)}
             />
           </div>
         </div>
       </Section>
 
-      <Button type="submit" size="lg" loading={loading} disabled={photoUploading} className="w-full">
-        {photoUploading ? "Uploading photo..." : "Submit ticket"}
+      <Button type="submit" size="lg" loading={loading} disabled={photoProcessing} className="w-full">
+        {photoProcessing ? "Preparing photo..." : loading ? "Submitting..." : "Submit ticket"}
       </Button>
     </form>
   );

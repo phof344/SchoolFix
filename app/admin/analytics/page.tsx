@@ -20,10 +20,24 @@ export default async function AdminAnalyticsPage() {
     redirect("/dashboard");
   }
 
-  const { data: tickets } = await supabase
-    .from("tickets")
-    .select("id, category, location, status, created_at, completed_at")
-    .order("created_at", { ascending: false });
+  const [ticketsResult, updatesResult, workersResult] = await Promise.all([
+    supabase
+      .from("tickets")
+      .select("id, category, location, status, created_at, completed_at, assigned_to")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("ticket_updates")
+      .select("ticket_id, step, created_at")
+      .not("step", "is", null)
+      .order("created_at", { ascending: true }),
+    supabase.from("profiles").select("id, full_name, email").order("full_name"),
+  ]);
 
-  return <AnalyticsClient tickets={tickets || []} />;
+  return (
+    <AnalyticsClient
+      tickets={ticketsResult.data || []}
+      updates={updatesResult.data || []}
+      workers={workersResult.data || []}
+    />
+  );
 }

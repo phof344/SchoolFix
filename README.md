@@ -6,53 +6,92 @@
 **Instructor:** Ms. Janice Capule  
 **Date:** October 2026
 
+Live site: https://school-fix-eight.vercel.app
+
 ## Tech Stack
-- Next.js 14.2.35
+
+- Next.js 14.2.35 (App Router)
 - TypeScript
 - Tailwind CSS
 - Supabase (Auth, Database, Storage)
 - Recharts
 - React Hot Toast
+- Vitest and Playwright for tests
 
 ## Features
+
 - Role-based access control (Admin, Maintenance, Student/Staff)
-- Ticket submission with photo uploads
-- Ticket lifecycle management
-- Dashboard and analytics
-- User management
+- Ticket submission with photo uploads (photos upload only on submit)
+- Ticket lifecycle with progress steps and status history
+- Dashboard, analytics, and per-worker workload
+- Admin tools: edit, assign, hide, bulk actions, CSV export
+- Signed-in status board with "Me too" counts
+- In-app notifications for reporters and admins
+- Forgot / reset password flow
+- Optional signup restriction to school email domains
 
 ## Prerequisites
-- Node.js 18+
+
+- Node.js 20+
 - npm
 - Supabase account
 
 ## Setup
-1. Install dependencies: \
-pm install\
-2. Configure environment variables in \.env.local\:
-   - NEXT_PUBLIC_SUPABASE_URL
-   - NEXT_PUBLIC_SUPABASE_ANON_KEY
-3. Run SQL schema: \supabase/schema.sql\
-4. Create storage bucket: \	icket-photos\ (public)
-5. Seed data: \supabase/seed.sql\
-6. Run dev server: \
-pm run dev\
 
-## Default Test Accounts
-- Admin: admin@schoolfix.com / admin123
-- Maintenance: maintenance@schoolfix.com / maint123
+1. Install dependencies: `npm install`
+2. Copy `.env.example` to `.env.local` and fill in:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `SUPABASE_SECRET_KEY` (only needed to create maintenance accounts)
+3. Run the SQL in `supabase/schema.sql` on a fresh Supabase project, or apply the
+   additive files in `supabase/migrations/` in order to an existing project.
+4. Run the dev server: `npm run dev`
+5. Open http://localhost:3000
+
+The `ticket-photos` storage bucket and its policies are created by the SQL. Bucket
+uploads are limited to 5 MB and JPEG, PNG, or WebP files.
+
+### Signup email domains
+
+Registration accepts any email address until an allowlist is configured. To restrict
+it, insert rows into `allowed_email_domains`:
+
+```sql
+insert into allowed_email_domains (domain) values ('school.edu');
+```
+
+The register form checks the domain and the `handle_new_user()` trigger enforces it.
 
 ## Scripts
-- \
-pm run dev\ - Development server
-- \
-pm run build\ - Production build
-- \
-pm run lint\ - Lint
-- \
-pm run typecheck\ - Type check
-- \
-pm run check:sql\ - Validate SQL
+
+- `npm run dev` - development server
+- `npm run build` - production build
+- `npm run lint` - ESLint
+- `npx tsc --noEmit` - type check
+- `npm run check:sql` - validate the SQL schema and mirrored parts
+- `npm test` - unit tests (Vitest)
+- `npm run test:e2e` - browser smoke tests (Playwright, needs a running app and env vars)
+
+## Testing
+
+Unit tests cover `lib/utils/attention.ts`, `progressStep.ts`, `csv.ts`, and
+`storage.ts`. Playwright smoke tests cover the login, forgot-password, registration,
+and status-board entry points.
+
+For end-to-end tests, install browsers once with `npx playwright install chromium`
+and make sure `.env.local` points at a non-production Supabase project. Set
+`E2E_BASE_URL` to test an already-running deployment instead of starting a dev server.
 
 ## Deployment
-Deployed on Vercel. Set environment variables in Vercel dashboard.
+
+Deployed on Vercel from `main`. Set the environment variables above in the Vercel
+dashboard, and add the production redirect URL under Supabase Auth URL configuration
+(`https://school-fix-eight.vercel.app/**`) so password reset emails work.
+
+## Documentation
+
+- `PROJECT_OVERVIEW.md` - system overview
+- `leftoff/01_SYSTEM_DOCUMENTATION.md` - architecture and data model
+- `leftoff/02_USER_MANUAL.md` - user guide
+- `leftoff/03_WHERE_WE_LEFT_OFF.md` - current state and next steps
+- `ROADMAP_DEPLOY_VERCEL.md` - deployment notes

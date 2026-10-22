@@ -59,6 +59,7 @@ export function PostProgressModal({ isOpen, onClose, ticketId, onPosted }: PostP
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const next = validate();
     setErrors(next);
     if (Object.keys(next).length > 0 || !step) return;
@@ -72,27 +73,32 @@ export function PostProgressModal({ isOpen, onClose, ticketId, onPosted }: PostP
           : null;
 
     setSaving(true);
-    const { error } = await createClient().rpc("post_progress_step", {
-      p_ticket_id: ticketId,
-      p_step: step,
-      p_note: note.trim() || null,
-      p_step_at: stepAt,
-    });
-    setSaving(false);
+    try {
+      const { error } = await createClient().rpc("post_progress_step", {
+        p_ticket_id: ticketId,
+        p_step: step,
+        p_note: note.trim() || null,
+        p_step_at: stepAt,
+      });
 
-    if (error) {
-      // PGRST202: the function doesn't exist yet (migration not run).
-      toast.error(
-        error.code === "PGRST202"
-          ? "Progress updates aren't set up yet. Ask an admin to run the progress-steps migration."
-          : error.message || "Could not post the update. Please try again."
-      );
-      return;
+      if (error) {
+        // PGRST202: the function doesn't exist yet (migration not run).
+        toast.error(
+          error.code === "PGRST202"
+            ? "Progress updates aren't set up yet. Ask an admin to run the progress-steps migration."
+            : error.message || "Could not post the update. Please try again."
+        );
+        return;
+      }
+      toast.success(`Posted: ${getStepMeta(step).label}`);
+      onClose();
+      onPosted?.();
+      router.refresh();
+    } catch {
+      toast.error("Could not post the update. Please try again.");
+    } finally {
+      setSaving(false);
     }
-    toast.success(`Posted: ${getStepMeta(step).label}`);
-    onClose();
-    onPosted?.();
-    router.refresh();
   };
 
   const today = format(new Date(), "yyyy-MM-dd");

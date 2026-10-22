@@ -58,7 +58,11 @@ export async function middleware(req: NextRequest) {
 
   // Accounts an admin created start with a temporary password; nothing else is reachable
   // until it is replaced (see app/admin/users/actions.ts).
-  if (user.user_metadata?.must_change_password === true && pathname !== "/account/password") {
+  if (
+    user.user_metadata?.must_change_password === true &&
+    pathname !== "/account/password" &&
+    pathname !== "/account/reset"
+  ) {
     const redirectUrl = req.nextUrl.clone();
     redirectUrl.pathname = "/account/password";
     redirectUrl.search = "";

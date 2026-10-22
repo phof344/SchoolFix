@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useRef } from "react";
 import { Upload, X, Loader2 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 import Image from "next/image";
 import { compressImage, formatBytes } from "@/lib/utils/compressImage";
 
@@ -11,32 +10,30 @@ const ALLOWED_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
 const MAX_INPUT_BYTES = 25 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
+export interface SelectedPhoto {
+  blob: Blob;
+  extension: string;
+}
+
 interface PhotoUploadProps {
-  userId: string;
-  onUploadComplete: (url: string) => void;
-  onUploadError?: (error: string) => void;
-  onUploadingChange?: (uploading: boolean) => void;
-  existingUrl?: string;
+  /**
+   * Called with the optimized image, or null when it is removed. The parent
+   * uploads it on submit, so an abandoned form never leaves orphaned files.
+   */
+  onPhotoReady: (photo: SelectedPhoto | null) => void;
+  onProcessingChange?: (processing: boolean) => void;
   onRemove?: () => void;
 }
 
-export function PhotoUpload({
-  userId,
-  onUploadComplete,
-  onUploadError,
-  onUploadingChange,
-  existingUrl,
-  onRemove,
-}: PhotoUploadProps) {
-  const [preview, setPreview] = useState<string | null>(existingUrl || null);
-  const [status, setStatus] = useState<"idle" | "optimizing" | "uploading">("idle");
+export function PhotoUpload({ onPhotoReady, onProcessingChange, onRemove }: PhotoUploadProps) {
+  const [preview, setPreview] = useState<string | null>(null);
+  const [processing, setProcessing] = useState(false);
   const [savings, setSavings] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // Each pick gets an id so a slow earlier upload can't overwrite a newer photo.
+  // Each pick gets an id so a slow earlier compression can't overwrite a newer photo.
   const pickRef = useRef(0);
   const objectUrlRef = useRef<string | null>(null);
-  const uploading = status !== "idle";
 
   useEffect(() => {
     return () => {
@@ -64,15 +61,14 @@ export function PhotoUpload({
   };
 
   const fail = (message: string) => {
-    // Clear the preview so a photo that never reached storage doesn't look attached.
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     objectUrlRef.current = null;
     setPreview(null);
     setSavings(null);
-    setStatus("idle");
-    onUploadingChange?.(false);
+    setProcessing(false);
+    onProcessingChange?.(false);
+    onPhotoReady(null);
     setError(message);
-    onUploadError?.(message);
   };
 
   const handleFileChange = async (file: File) => {
@@ -81,8 +77,8 @@ export function PhotoUpload({
     }
     const pick = ++pickRef.current;
     setSavings(null);
-    setStatus("optimizing");
-    onUploadingChange?.(true);
+    setProcessing(true);
+    onProcessingChange?.(true);
 
     let body: Blob = file;
     let extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
@@ -104,34 +100,9 @@ export function PhotoUpload({
     }
 
     showPreview(body);
-    setStatus("uploading");
-    const supabase = createClient();
-    const filePath = `${userId}/${Date.now()}.${extension}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from("ticket-photos")
-      .upload(filePath, body, {
-        cacheControl: "3600",
-        upsert: false,
-        contentType: body.type || undefined,
-      });
-    if (pick !== pickRef.current) return;
-
-    if (uploadError) {
-      console.error("Photo upload failed:", uploadError.message);
-      fail("Could not upload the photo. Please try again, or submit the ticket without one.");
-      return;
-    }
-
-    const { data: publicUrlData } = supabase.storage
-      .from("ticket-photos")
-      .getPublicUrl(filePath);
-
-    setStatus("idle");
-    onUploadingChange?.(false);
-    if (publicUrlData?.publicUrl) {
-      onUploadComplete(publicUrlData.publicUrl);
-    }
+    setProcessing(false);
+    onProcessingChange?.(false);
+    onPhotoReady({ blob: body, extension: extension === "jpg" ? "jpeg" : extension });
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -159,11 +130,12 @@ export function PhotoUpload({
     objectUrlRef.current = null;
     setPreview(null);
     setSavings(null);
-    if (uploading) {
-      setStatus("idle");
-      onUploadingChange?.(false);
+    if (processing) {
+      setProcessing(false);
+      onProcessingChange?.(false);
     }
     setError(null);
+    onPhotoReady(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -209,35 +181,33 @@ export function PhotoUpload({
                 className="rounded-lg object-contain p-2"
               />
             </div>
-            {uploading && (
+            {processing && (
               <div className="absolute inset-0 flex flex-col items-center justify-center rounded-lg bg-white/70 dark:bg-gray-900/70">
                 <Loader2 className="h-8 w-8 animate-spin text-primary-600 dark:text-primary-400" aria-hidden="true" />
                 <p className="mt-2 text-sm font-medium text-gray-700 dark:text-gray-200" role="status">
-                  {status === "optimizing" ? "Optimizing photo..." : "Uploading..."}
+                  Optimizing photo...
                 </p>
               </div>
             )}
-            {(existingUrl || preview) && (
-              <button
-                type="button"
-                aria-label="Remove photo"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleRemove();
-                }}
-                className="absolute right-2 top-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-red-600 p-2 text-white transition hover:bg-red-700 active:scale-95 focus-ring dark:bg-red-500 dark:hover:bg-red-400"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              aria-label="Remove photo"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRemove();
+              }}
+              className="absolute right-2 top-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-red-600 p-2 text-white transition hover:bg-red-700 active:scale-95 focus-ring dark:bg-red-500 dark:hover:bg-red-400"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </>
         ) : (
           <div className="flex flex-col items-center text-center">
-            {uploading ? (
+            {processing ? (
               <>
                 <Loader2 className="h-10 w-10 animate-spin text-primary-600 dark:text-primary-400" />
                 <p className="mt-2 text-sm text-gray-600 dark:text-gray-400" role="status">
-                  {status === "optimizing" ? "Optimizing photo..." : "Uploading..."}
+                  Optimizing photo...
                 </p>
               </>
             ) : (
@@ -257,11 +227,10 @@ export function PhotoUpload({
 
       {savings && !error && (
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Photo optimized: {savings}. Location data removed.
+          Photo optimized: {savings}. Location data removed. Uploaded when you submit.
         </p>
       )}
       {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
     </div>
   );
 }
-

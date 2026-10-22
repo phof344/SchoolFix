@@ -2,6 +2,8 @@ import Link from "next/link";
 import { signOut, getUserProfile } from "@/lib/utils/auth";
 import type { User } from "@supabase/supabase-js";
 import { BrandMark } from "@/components/ui/BrandMark";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
+import type { UserRole } from "@/lib/types/database";
 import { UserMenu } from "./UserMenu";
 
 interface NavbarProps {
@@ -12,7 +14,7 @@ export async function Navbar({ user }: NavbarProps) {
   const profile = await getUserProfile();
 
   const displayName = profile?.full_name?.trim() || user.email || "User";
-  const role = profile?.role || "student";
+  const role: UserRole = profile?.role || "student";
   const initials = displayName.includes("@")
     ? displayName.split("@")[0].slice(0, 2).toUpperCase()
     : displayName
@@ -30,7 +32,10 @@ export async function Navbar({ user }: NavbarProps) {
           <BrandMark />
         </Link>
       </div>
-      <UserMenu name={displayName} role={role} initials={initials} signOutAction={signOut} />
+      <div className="flex items-center gap-1">
+        <NotificationBell role={role} />
+        <UserMenu name={displayName} role={role} initials={initials} signOutAction={signOut} />
+      </div>
     </nav>
   );
 }

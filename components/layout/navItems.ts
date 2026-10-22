@@ -2,6 +2,7 @@ import {
   BarChart3,
   ClipboardList,
   LayoutDashboard,
+  LayoutGrid,
   List,
   PlusCircle,
   Ticket,
@@ -27,6 +28,7 @@ export interface NavSection {
 
 const myTickets: NavItem = { name: "My tickets", href: "/tickets/my", icon: Ticket };
 const submit: NavItem = { name: "Submit ticket", href: "/tickets/submit", icon: PlusCircle };
+const board: NavItem = { name: "Status board", href: "/board", icon: LayoutGrid };
 
 export function getNavSections(role: UserRole): NavSection[] {
   switch (role) {
@@ -43,6 +45,7 @@ export function getNavSections(role: UserRole): NavSection[] {
               mobile: true,
               mobileName: "Queue",
             },
+            board,
           ],
         },
         {
@@ -57,6 +60,7 @@ export function getNavSections(role: UserRole): NavSection[] {
           items: [
             { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard, mobile: true },
             { name: "Analytics", href: "/admin/analytics", icon: BarChart3 },
+            board,
           ],
         },
         {
@@ -76,6 +80,7 @@ export function getNavSections(role: UserRole): NavSection[] {
             { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, mobile: true },
             { ...myTickets, mobile: true, mobileName: "Tickets" },
             { ...submit, mobile: true, mobileName: "Submit" },
+            board,
           ],
         },
       ];
