@@ -22,8 +22,7 @@
 -- a half-built schema behind. Re-run the whole file once you have fixed the
 -- cause of the error.
 --
--- Hardened relative to the version inlined in roadmap.md. The changes and the
--- reason for each are listed in supabase/README.md.
+-- The changes and the reason for each are listed in supabase/README.md.
 -- =============================================================================
 
 BEGIN;

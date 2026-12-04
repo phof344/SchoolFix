@@ -108,7 +108,5 @@ dashboard, and add the production redirect URL under Supabase Auth URL configura
 ## Documentation
 
 - `PROJECT_OVERVIEW.md` - system overview
-- `leftoff/01_SYSTEM_DOCUMENTATION.md` - architecture and data model
-- `leftoff/02_USER_MANUAL.md` - user guide
-- `leftoff/03_WHERE_WE_LEFT_OFF.md` - current state and next steps
-- `ROADMAP_DEPLOY_VERCEL.md` - deployment notes
+- `FEATURES.md` - complete feature documentation
+- `USER_MANUAL.md` - user guide

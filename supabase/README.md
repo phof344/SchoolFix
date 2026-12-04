@@ -1,7 +1,6 @@
 # Supabase setup (Phase 5)
 
-The schema and seed scripts live here instead of only inside `roadmap.md`, so they
-can be reviewed, diffed, and re-run.
+The schema and seed scripts live here so they can be reviewed, diffed, and re-run.
 
 | File | What it does |
 |---|---|

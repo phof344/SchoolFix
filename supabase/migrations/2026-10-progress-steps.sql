@@ -1,5 +1,5 @@
 -- =============================================================================
--- Migration: maintenance progress steps (ROADMAP_PROGRESS_STEPS.md, Stage 1)
+-- Migration: maintenance progress steps (stage 1)
 -- =============================================================================
 -- For an EXISTING database. Adds the progress-step columns, functions, trigger and
 -- policy changes without dropping or rebuilding anything. Safe to run more than

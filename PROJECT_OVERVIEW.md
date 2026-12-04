@@ -191,8 +191,8 @@ secret key, which is stored only on Vercel's servers. Changes to the database ar
 migration files that only add what is missing and are safe to run twice; the original setup scripts
 rebuild the tables and must never be run against the live database again.
 
-The full, beginner-friendly deployment and maintenance procedure — including troubleshooting for the
-problems met during the first deployment — is documented in `ROADMAP_DEPLOY_VERCEL.md`.
+The database setup and migration procedure, including troubleshooting notes, is documented in
+`supabase/README.md`.
 
 ## 9. How the project was developed
 
